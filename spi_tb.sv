@@ -5,6 +5,13 @@
 
 `timescale 1ns / 100ps
 
+// compare got against exp, report, and count failures in spi_tb.errors
+`define CHECK(what, got, exp) \
+	if ((got) !== (exp)) \
+		begin errors++; $display("ERROR:   %-14s expected %0b, got %0b", what, exp, got); end \
+	else \
+		$display("Success: %-14s expected %0b, got %0b", what, exp, got)
+
 module spi_tb();
 
 logic clk;
@@ -19,7 +26,9 @@ logic [6:0] addr;
 logic addr_dv;
 logic [7:0] rx_d;
 logic rxdv;
+logic rw_out;
 logic [7:0] check_data;
+int errors = 0;
 
 spi_slave #(
   .pktsz   ( 16 ),
@@ -35,16 +44,17 @@ spi_slave #(
   .MOSI		(MOSI),
   .MISO		(MISO),
   .tx_d		(tx_d),
-  .txdv		(txdv),
-  .addr 	(addr),
+  .reg_addr	(addr),
   .addr_dv	(addr_dv),
   .rx_d		(rx_d),
   //.rxer		(rxer)
-  .rxdv		(rxdv)
+  .rxdv		(rxdv),
+  .rw_out	(rw_out)
 			);
-		
 
-  	always #10 clk = ~clk;  
+
+  	always #10 clk = ~clk;
+
 
 task do_spi_read;
 	input [7:0] from_host;
@@ -73,10 +83,11 @@ task do_spi_read;
 			check_data = {check_data[6:0], MISO};
 		end
 		
-	if (check_data != data_to_host)
-		$display("ERROR: expected %b, got %b", data_to_host, check_data);
-	else
-		$display("Success: expected %b, got %b", data_to_host, check_data);
+	`CHECK("read data", check_data, data_to_host);
+	`CHECK("read addr", addr, from_host[6:0]);
+	`CHECK("read rw_out", rw_out, 1'b1);
+	`CHECK("read addr_dv", addr_dv, 1'b1);
+	`CHECK("read rxdv", rxdv, 1'b0);       // rxdv must stay low on a read
 	MOSI=1'b0;
 	//	check_data = {check_data[6:0], MISO};
 	#50 SCLK=1'b0;
@@ -109,10 +120,6 @@ task do_spi_write;
 			#55 SCLK = 1'b1;
 		end
 		
-		if (addr != check_data[7:1])
-			$display("ERROR: expected %b, got %b", check_data[7:1], addr);
-		else
-			$display("Success: expected %b, got %b", check_data[7:1], addr);
 		check_data = 0;
 		for (i=8;i<=15;i++)
 		begin
@@ -128,10 +135,11 @@ task do_spi_write;
 	//	check_data = {check_data[6:0], MISO};
 	#50 SCLK=1'b0;
 		
-	if (rx_d != from_host[7:0])
-				$display("ERROR: expected %b, got %b", from_host[7:0], rx_d);
-		else
-			$display("Success: expected %b, got %b", from_host[7:0], rx_d);
+	`CHECK("write data", rx_d, from_host[7:0]);
+	`CHECK("write addr", addr, from_host[14:8]);
+	`CHECK("write rw_out", rw_out, 1'b0);
+	`CHECK("write addr_dv", addr_dv, 1'b1);
+	`CHECK("write rxdv", rxdv, 1'b1);
 		MOSI=1'b0;
 	#50 SCLK=1'b0;
 	#50 SSB=1'b1;
@@ -176,5 +184,11 @@ endtask
 	do_spi_write(16'b0111_0001_1100_0111);
 	MOSI= 1'b1;
 
+	#200
+	$display($time, " << Simulation complete >>");
+	if (errors != 0)
+		$fatal(1, "TEST FAILED: %0d check(s) failed", errors);
+	$display("TEST PASSED");
+	$finish;
 	end
 endmodule

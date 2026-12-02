@@ -67,13 +67,7 @@ Interface Ports
 		<td>tx_d</td>
 		<td>Input</td>
 		<td>payload </td>
-		<td>Data to transmit to host on MISO.  Parameter. Default is 8 bits</td>
-	</tr>
-	<tr>
-		<td>tx_en</td>
-		<td>Input</td>
-		<td>1</td>
-		<td></td>
+		<td>Data to transmit to host on MISO.  Parameter. Default is 8 bits.  On a read, tx_d is loaded on the clk edge where addr_dv rises, so it must be driven combinationally from addr (e.g. a register-file mux) and be valid by then.</td>
 	</tr>
 	<tr>
 		<td>addr</td>
