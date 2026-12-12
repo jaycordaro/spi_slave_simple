@@ -19,6 +19,9 @@
 	OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 	OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
 */
+`timescale 1ns / 100ps
+`default_nettype none
+
 module spi_slave
 		#(
 			parameter int pktsz = 16,  //  size of SPI packet
@@ -33,13 +36,11 @@ module spi_slave
 		input logic SSB,
 		input logic MOSI,
 		output logic MISO,
-		// input  logic [payload-1:0] tx_d, 	// data to transmit to the master on MISO
-		input  logic [payload-1:0] tx_d, 		// data to transmit to the master on MISO
-		input  logic tx_en,				    	// tx enable, when 
-		//output logic [addrsz-1:0] reg_addr,  	// address to slave from master on MOSI
+		input  logic [payload-1:0] tx_d, 		/* data to transmit to the master on MISO.
+										   Must be valid (combinationally from reg_addr) on the
+										   clk cycle addr_dv rises; it is loaded on that edge. */
 		output logic [addrsz-1:0] reg_addr,  	// address to slave from master on MOSI
 		output logic addr_dv,
-		//output logic [payload-1:0] rx_d, 	// data rx from master on MOSI
 		output logic [payload-1:0] rx_d, 	// data rx from master on MOSI
 		output logic rxdv,           		// rx data valid
 		output logic rw_out			/* read/write out (1st bit of transaction): 
@@ -51,19 +52,15 @@ module spi_slave
 logic [2:0] sync_sclk;
 logic [2:0] sync_ss;
 logic [1:0] sync_mosi;
-logic [1:0] sync_tx_en;
 // count of bits in SPI transaction
-logic [$clog2(pktsz):0] bitcnt;
+localparam int CNTW = $clog2(pktsz) + 1;
+typedef logic [CNTW-1:0] cnt_t;
+localparam cnt_t ADDR_LAST = cnt_t'(addrsz);     // bitcnt of last address bit
+localparam cnt_t HDR_DONE  = cnt_t'(header);     // bitcnt once header is received
+localparam cnt_t PKT_LAST  = cnt_t'(pktsz - 1);  // bitcnt of last payload bit
+cnt_t bitcnt;
 // readwrite bit
 logic rw;
-
-logic mosi;
-logic sclk;
-logic ssb;
-
-assign mosi = MOSI;
-assign sclk = SCLK;
-assign ssb = SSB;
 
 always_ff @ (posedge clk or negedge reset_n)
     begin
@@ -72,34 +69,34 @@ always_ff @ (posedge clk or negedge reset_n)
                 sync_sclk <= 3'b000;
                 sync_ss   <= 3'b111;
                 sync_mosi <= 2'b00;
-				sync_tx_en<= 2'b00;
             end
         else
             begin
-                sync_sclk <= {sync_sclk[1:0], sclk};
-                sync_ss   <= {sync_ss[1:0], ssb};
-                sync_mosi <= {sync_mosi[0], mosi};
-				sync_tx_en<= {sync_tx_en[0], tx_en};
+                sync_sclk <= {sync_sclk[1:0], SCLK};
+                sync_ss   <= {sync_ss[1:0], SSB};
+                sync_mosi <= {sync_mosi[0], MOSI};
             end
     end
 
 logic sync_sclk_re; 
-logic sync_sclk_fe;
-logic tx_en_re;
+logic hdr_done;
+logic tx_load;
 logic spi_start; 
 logic spi_end; 
 logic spi_active;
 logic d_i;
 logic [payload-1:0] d_o;
 
-assign sync_sclk_fe = (sync_sclk[2:1]==2'b10) ? 1'b1 : 1'b0;  	// falling edge of sclk
 assign sync_sclk_re = (sync_sclk[2:1]==2'b01) ? 1'b1 : 1'b0;  	// rising edge of sclk
 
 assign spi_start = (sync_ss[2:1]==2'b10) ? 1'b1 : 1'b0;         // ss -- active low 
 assign spi_end   =   (sync_ss[2:1]==2'b01) ? 1'b1 : 1'b0;       // transaction ends 
 assign spi_active = ~sync_ss[1];
 
-assign tx_en_re = (sync_tx_en==2'b01) ? 1'b1 : 1'b0;			// tx_en rising edge
+// header (rw + address) fully received.  addr_dv is set on the first clk this is true,
+// i.e. one clk after reg_addr becomes final; read data is loaded on that same edge.
+assign hdr_done = spi_active && bitcnt >= HDR_DONE;
+assign tx_load  = hdr_done && ~addr_dv && rw;
   
 assign d_i = sync_mosi[1];
 
@@ -120,7 +117,7 @@ begin
 		rw <= 1'b0;
 	else if (spi_start || spi_end)
 		rw <= 1'b0;
-	else if (spi_active && sync_sclk_re && bitcnt == 1'b0)
+	else if (spi_active && sync_sclk_re && bitcnt == '0)
 		rw <= d_i;
 end
 
@@ -131,7 +128,7 @@ begin
 		reg_addr <= 0;
 	else if (spi_start)
 		reg_addr <= 0;
-	else if (spi_active && sync_sclk_re && bitcnt > 0 && bitcnt <= addrsz)
+	else if (spi_active && sync_sclk_re && bitcnt != '0 && bitcnt <= ADDR_LAST)
 		reg_addr <= {reg_addr[addrsz-2:0], d_i };
 end
 
@@ -141,16 +138,12 @@ begin
 		begin
 			d_o <= 0;
 		end
-	else if (tx_en_re)
-		begin 
-			d_o <= tx_d;
-		end
-	else if (spi_active && sync_sclk_re && tx_en)
-		begin
-			d_o <= {d_o[payload-2:0], 1'b0};
-		end
-	else if (~tx_en)
+	else if (spi_start)
 			d_o <= 0;
+	else if (tx_load)                                       // load as soon as address is known
+			d_o <= tx_d;
+	else if (hdr_done && sync_sclk_re && rw)                // shift only during payload
+			d_o <= {d_o[payload-2:0], 1'b0};
 end
 
 
@@ -160,12 +153,11 @@ begin
 		rx_d <= 0;
 	else if (spi_start)
 		rx_d <= 0;
-	else if (spi_active && sync_sclk_re && bitcnt > header - 1 && ~rw)
+	else if (spi_active && sync_sclk_re && bitcnt >= HDR_DONE && ~rw)
 		rx_d <= {rx_d[payload-2:0], d_i};
 end
 
-assign MISO = (bitcnt > header - 1  && rw) ? d_o[7] : 1'b0;
-//assign MISO  = 1'b0;
+assign MISO = (bitcnt >= HDR_DONE && rw) ? d_o[payload-1] : 1'b0;
 
 // address data valid
 always_ff @(posedge clk, negedge reset_n)
@@ -174,7 +166,7 @@ begin
 		addr_dv <= 1'b0;
 	else if (spi_start || spi_end)
 		addr_dv <= 1'b0;
-	else if (bitcnt > header - 2)
+	else if (hdr_done)           // all header bits (rw + address) received
 		addr_dv <= 1'b1;
 end
 
@@ -184,12 +176,12 @@ begin
 		rxdv <= 1'b0;
 	else if (spi_start || spi_end)
 		rxdv <= 1'b0;
-	else if (bitcnt == pktsz -1 && sync_sclk_re  && ~rw)
+	else if (bitcnt == PKT_LAST && sync_sclk_re && ~rw)
 		rxdv <= 1'b1;
 end
-
-assign txdv = (bitcnt == pktsz -1 && rw == 1) ? 1'b1 : 1'b0;
 
 assign rw_out = rw;
 
 endmodule : spi_slave
+
+`default_nettype wire
