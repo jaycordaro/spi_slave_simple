@@ -52,15 +52,15 @@ module spi_slave
 		parameter int APB_TIMEOUT   = 1024       // PREADY timeout in clk cycles, 0 = off
 	)
 	(
-		input  logic               clk,      // system clock, also APB PCLK
-		input  logic               reset_n,  // asynchronous reset (active low), also APB PRESETn
+		input  wire                clk,      // system clock, also APB PCLK
+		input  wire                reset_n,  // asynchronous reset (active low), also APB PRESETn
 		// SPI
-		input  logic               SCLK,
-		input  logic               SSB,
-		input  logic               MOSI,
+		input  wire                SCLK,
+		input  wire                SSB,
+		input  wire                MOSI,
 		output logic               MISO,
 		// direct register interface
-		input  logic [payload-1:0] tx_d,      /* read data for reg_addr. Must be valid (combinationally
+		input  wire  [payload-1:0] tx_d,      /* read data for reg_addr. Must be valid (combinationally
 		                                         from reg_addr) on the clk cycle addr_dv rises; it is
 		                                         loaded on that edge. */
 		output logic [addrsz-1:0]  reg_addr,  // direct register address
@@ -76,9 +76,9 @@ module spi_slave
 		output logic [31:0]        PWDATA,
 		output logic [3:0]         PSTRB,
 		output logic [2:0]         PPROT,
-		input  logic [31:0]        PRDATA,
-		input  logic               PREADY,
-		input  logic               PSLVERR
+		input  wire  [31:0]        PRDATA,
+		input  wire                PREADY,
+		input  wire                PSLVERR
 	);
 
 typedef logic [addrsz-1:0]  addr_t;
